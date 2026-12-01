@@ -40,6 +40,20 @@ def descargar_hf(force: bool) -> None:
     print("[1] HF descargado en", HF_DIR)
 
 
+def descargar_zip_preguntas() -> None:
+    """El dataset de HF es solo un script de carga que baja este zip de Zenodo (3,6 MB, solo preguntas)."""
+    import urllib.request, zipfile
+    dest = DATA / "hf"
+    if any(dest.rglob("questions.json")):
+        return
+    z = DATA / "DBLP-QuAD.zip"
+    if not z.exists():
+        urllib.request.urlretrieve("https://zenodo.org/record/7643971/files/DBLP-QuAD.zip", z)
+    with zipfile.ZipFile(z) as f:
+        f.extractall(dest)
+    print("[1b] zip de preguntas extraido en", dest)
+
+
 def metadatos_zenodo(force: bool) -> dict:
     out = DATA / "zenodo.json"
     if out.exists() and not force:
@@ -118,13 +132,15 @@ def perfilar(tablas: dict) -> dict:
         info = {"filas": len(df), "columnas": {c: str(t) for c, t in df.dtypes.items()}}
         info["ejemplo"] = {c: (str(v)[:300]) for c, v in df.iloc[0].items()} if len(df) else {}
         c_tipo = elegir(df, ["query_type", "querytype", "type"])
-        c_sparql = elegir(df, ["sparql_dblp", "sparql", "query"])
+        c_sparql = elegir(df, ["query.sparql", "sparql_dblp", "sparql", "query"])
         c_temp = elegir(df, ["temporal"])
         c_ans = elegir(df, ["answer", "answers", "result"])
         if c_tipo:
             info["por_tipo"] = df[c_tipo].astype(str).value_counts().to_dict()
         if c_temp:
             info["temporales"] = int(df[c_temp].astype(str).str.lower().isin(["true", "1"]).sum())
+        if "answer.boolean" in df.columns:
+            info["respuestas_booleanas"] = int(df["answer.boolean"].notna().sum())
         info["campo_respuesta"] = c_ans
         if c_sparql:
             q = df[c_sparql].astype(str)
@@ -155,7 +171,7 @@ def md(perfil, zen, eq) -> str:
          json.dumps(zen, indent=2, ensure_ascii=False), "```", ""]
     for n, i in perfil.items():
         L += [f"## Archivo `{n}` — {i['filas']} filas", "", "Columnas: " + ", ".join(f"`{c}`" for c in i["columnas"]), ""]
-        for k in ("por_tipo", "temporales", "campo_respuesta", "campo_sparql", "ask", "select", "usa_now",
+        for k in ("por_tipo", "temporales", "campo_respuesta", "respuestas_booleanas", "campo_sparql", "ask", "select", "usa_now",
                   "usa_year_now", "con_count", "con_order_limit", "con_filter_not_exists", "con_union",
                   "largo_sparql_medio", "predicados"):
             if k in i:
@@ -170,6 +186,7 @@ def main():
     a = ap.parse_args()
     DATA.mkdir(parents=True, exist_ok=True)
     descargar_hf(a.force)
+    descargar_zip_preguntas()
     zen = metadatos_zenodo(a.force)
     eq = equipo()
     tablas = cargar_tablas()
