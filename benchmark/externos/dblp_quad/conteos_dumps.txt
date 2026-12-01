@@ -1,1 +1,4 @@
 2022-01-01 triples 248282938 publicaciones 5913990 personas 2894580
+2022-03-01 triples 252492173 publicaciones 6008680 personas 2940543
+2022-08-01 publicaciones 6230646 personas(tabla person) 3048732 lineas_nt 276683502
+2022-12-01 triples 344302015 publicaciones 6420868 personas 3123832

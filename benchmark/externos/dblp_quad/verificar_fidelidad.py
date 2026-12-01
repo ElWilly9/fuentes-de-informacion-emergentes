@@ -173,9 +173,11 @@ def representabilidad(qs):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=30)
+    ap.add_argument("--db-dir", default="db")
+    ap.add_argument("--salida", default="FIDELIDAD.md")
     ap.add_argument("--anio-ref", type=int, default=2023)
     a = ap.parse_args()
-    c = sqlite3.connect(DBA)
+    c = sqlite3.connect(HERE / "data" / a.db_dir / "dblp_A.db")
     qs = cargar()
     pool = collections.defaultdict(list)
     for sp, lista in qs.items():
@@ -214,8 +216,8 @@ def main():
         if vistos[t[0]] < 5:
             vistos[t[0]] += 1
             informe.append(f"- {t[0]} {t[1]} ({t[2]}): «{t[3]}» → SQL `{t[4]}` / gold `{t[5]}`")
-    (HERE / "FIDELIDAD.md").write_text("\n".join(informe), encoding="utf-8")
-    print("Listo FIDELIDAD.md")
+    (HERE / a.salida).write_text("\n".join(informe), encoding="utf-8")
+    print("Listo", a.salida)
 
 
 if __name__ == "__main__":

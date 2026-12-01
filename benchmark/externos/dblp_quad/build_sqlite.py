@@ -20,6 +20,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DB_DIR = HERE / "data" / "db"
 RAW = DB_DIR / "dblp_raw.db"
+
+
+def usar_dir(nombre: str):
+    """Cambia el directorio de salida (data/<nombre>) para convivir con otra version del dump."""
+    global DB_DIR, RAW
+    DB_DIR = HERE / "data" / nombre
+    RAW = DB_DIR / "dblp_raw.db"
+
 LOTE = 5_000_000
 
 DBLP = "https://dblp.org/rdf/schema#"
@@ -198,8 +206,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dump", default=str(HERE / "data/dump/dblp-2022-12-01.nt.gz"))
     ap.add_argument("--etapas", default="carga,a,b")
+    ap.add_argument("--db-dir", default="db", help="subcarpeta de data/ para las .db (p. ej. db_2022-03)")
     ap.add_argument("--limite", type=int, default=None, help="solo para pruebas (no marca la carga como terminada)")
     a = ap.parse_args()
+    usar_dir(a.db_dir)
     for e in a.etapas.split(","):
         {"carga": lambda: carga(Path(a.dump), a.limite), "a": esquema_a, "b": esquema_b}[e]()
 
