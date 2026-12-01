@@ -17,3 +17,6 @@ benchmark/**/NOTAS_*.md
 benchmark/**/*.html
 benchmark/series_tiempo/salida_*.txt
 benchmark/**/*.log
+
+# DBLP-QuAD: dump, dataset descargado y bases (pesados)
+benchmark/externos/dblp_quad/data/
