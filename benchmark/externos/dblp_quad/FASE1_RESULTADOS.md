@@ -26,3 +26,6 @@ Tiempos (2022-08): carga streaming ~11,5 min + índices ~11 min, esquema A ~5 mi
 - **NOW()**: 530 consultas (5,3 %) usan `YEAR(NOW())`; el gold depende de la fecha de cálculo (agosto de 2022 por el dump).
 - Predicados: las 10.000 preguntas usan solo los de DBLP-QuAD (authoredBy, publishedIn, yearOfPublication, primaryAffiliation, numberOfCreators, title, orcid, webpage, wikidata, bibtexType); 0 no soportados por el esquema A.
 - En `test` casi ninguna plantilla llega a 20 instancias (95 plantillas, 2000 preguntas); la verificación agrupa train+valid+test.
+
+## Cambios al esquema B (Fase 3)
+Se añadieron a B las columnas/tablas que las preguntas necesitan y B no tenía: `Article.number_of_creators`, `Author.Wikidata`, tabla `AuthorWebpage(AuthorID, Webpage)`; `AuthorName` toma el primaryCreatorName (con sufijo de homónimo: `Wei Wang 0001`). Índices por título y nombre en A y B. `AuthorFullName` queda NULL (DBLP no lo distingue). Reconstruido con `build_sqlite.py --db-dir db_2022-08 --etapas b`.

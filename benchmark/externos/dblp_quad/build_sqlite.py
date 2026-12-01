@@ -161,6 +161,8 @@ def esquema_a():
       SELECT substr(s,22) AS pid, p AS predicado, o AS name FROM raw.triple
       WHERE s LIKE 'https://dblp.org/pid/%' AND (p LIKE '%Name%' OR p LIKE '%label');
     CREATE INDEX ix_pn ON person_name(pid);
+    CREATE INDEX ix_pn_name ON person_name(name);
+    CREATE INDEX ix_pub_title ON publication(title);
     """)
     put(c, "a_fin", 1)
     c.commit()
@@ -175,25 +177,30 @@ def esquema_b():
     a = DB_DIR / "dblp_A.db"
     c.execute(f"ATTACH DATABASE '{a.as_posix()}' AS a")
     t0 = time.time()
-    for t in ("Article", "Author", "ArticleAuthor", "Affiliation", "journal"):
+    for t in ("Article", "Author", "AuthorWebpage", "ArticleAuthor", "Affiliation", "journal"):
         c.execute(f"DROP TABLE IF EXISTS {t}")
     c.executescript("""
     CREATE TABLE Article AS
       SELECT pid AS SR, title, year, published_in AS source_title, bibtex_type AS document_type, doi,
-             NULL AS cited_by, 1 AS ismainarticle FROM a.publication;
+             number_of_creators, NULL AS cited_by, 1 AS ismainarticle FROM a.publication;
     CREATE INDEX ix_art ON Article(SR);
+    CREATE INDEX ix_art_title ON Article(title);
     CREATE TABLE Author AS
       SELECT p.pid AS AuthorID,
-             (SELECT name FROM a.person_name n WHERE n.pid=p.pid ORDER BY n.predicado LIMIT 1) AS AuthorName,
-             NULL AS AuthorFullName, p.orcid AS Orcid
+             (SELECT name FROM a.person_name n WHERE n.pid=p.pid
+                ORDER BY n.predicado LIKE '%primaryCreatorName' DESC, n.predicado LIMIT 1) AS AuthorName,
+             NULL AS AuthorFullName, p.orcid AS Orcid, p.wikidata AS Wikidata
       FROM a.person p;
     CREATE INDEX ix_au ON Author(AuthorID);
+    CREATE INDEX ix_au_name ON Author(AuthorName);
+    CREATE TABLE AuthorWebpage AS SELECT pid AS AuthorID, url AS Webpage FROM a.person_webpage;
+    CREATE INDEX ix_aw ON AuthorWebpage(AuthorID);
     CREATE TABLE ArticleAuthor AS SELECT pub AS SR, person AS AuthorID FROM a.authored_by;
     CREATE INDEX ix_aa ON ArticleAuthor(SR); CREATE INDEX ix_aa2 ON ArticleAuthor(AuthorID);
     CREATE TABLE Affiliation AS
       SELECT ab.pub AS SR, ab.person AS AuthorID, p.primary_affiliation AS Affiliation, NULL AS Country
       FROM a.authored_by ab JOIN a.person p ON p.pid=ab.person WHERE p.primary_affiliation IS NOT NULL;
-    CREATE INDEX ix_af ON Affiliation(SR);
+    CREATE INDEX ix_af ON Affiliation(SR); CREATE INDEX ix_af2 ON Affiliation(AuthorID);
     CREATE TABLE journal AS
       SELECT DISTINCT published_in AS source_title, published_in AS journal FROM a.publication WHERE published_in IS NOT NULL;
     """)
