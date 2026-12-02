@@ -59,7 +59,8 @@ if os.getenv("NO_THINK") == "1":   # modelos que razonan (qwen3) sin razonamient
 
 SOLO_SYSTEM = ("You are an expert in SQLite. Write a single SQLite query that answers the question. "
                "Reply with the SQL only, without explanation or markdown.")
-SOLO_USER = "{schema}\n\n{fecha}-- Question: {question}\n-- SQL:"
+SOLO_USER = "{schema}\n\n{fecha}{pistas}-- Question: {question}\n-- SQL:"
+PISTAS_SOLO = "-- Hints (exact author names found in the database for the names mentioned in the question):\n{lineas}\n"
 FECHA_SOLO = "-- Today's date is {hoy}. For 'last N years' use year > {anio} - N.\n"
 FECHA_AGENTE = "\n(Fecha de hoy: {hoy}. Para 'últimos N años' usa year > {anio} - N.)"
 # La fecha solo se inyecta si el TEXTO de la pregunta es temporal ("in the last 5 years"...). La regex separa exactamente las
@@ -159,20 +160,32 @@ def parchear_agente(db: str):
 
 # ── predicción ───────────────────────────────────────────────────────────────
 
-def predict_solo(question: str, conn, llm) -> dict:
+NL = chr(10)
+
+
+def predict_solo(question: str, conn, llm, pistas=None) -> dict:
     from src.layer2_agent.sql_generator import extract_sql_from_response
     anio = HOY[:4]
     fecha = FECHA_SOLO.format(hoy=HOY, anio=anio) if TEMPORAL.search(question) else ""
     response = llm.invoke([
         {"role": "system", "content": SOLO_SYSTEM},
-        {"role": "user", "content": SOLO_USER.format(schema=create_statements(conn), question=question, fecha=fecha)},
+        {"role": "user", "content": SOLO_USER.format(schema=create_statements(conn), question=question, fecha=fecha,
+                                                     pistas=PISTAS_SOLO.format(lineas=NL.join("-- " + p for p in pistas)) if pistas else "")},
     ]).content
     return {"pred": one_line(extract_sql_from_response(response)), "llm_calls": 1}
 
 
-def predict_agente(question: str, db: str, tabla: dict) -> dict:
+def predict_agente(question: str, db: str, tabla: dict, pistas=None) -> dict:
     sys.path.insert(0, str(HERE.parent / "spider"))
     import run_spider
+    if not hasattr(run_spider, "_schema_context_orig"):
+        run_spider._schema_context_orig = run_spider.schema_context
+
+    def con_pistas(q, t):   # el agente lee SchemaContext.value_hints (como con author_hints en el corpus de Robledo)
+        ctx = run_spider._schema_context_orig(q, t)
+        ctx.value_hints = list(pistas or [])
+        return ctx
+    run_spider.schema_context = con_pistas
     run_spider.db_path = lambda _id: db      # los tipos de columna se leen de esta BD
     return run_spider.predict_agente({"question": question + (FECHA_AGENTE.format(hoy=HOY, anio=HOY[:4]) if TEMPORAL.search(question) else ""), "db_id": "dblp"}, tabla)
 
@@ -194,8 +207,9 @@ def literal_cambiado(q: dict, resolver) -> bool:
 
 # ── corrida ──────────────────────────────────────────────────────────────────
 
-def tag(mode, schema, model, split="test"):
-    return f"{mode}_{schema}_{model.replace(':', '-')}_{split}"
+def tag(mode, schema, model, split="test", nivel="L0"):
+    """L0 = BD original, sin pistas (nombre de archivo sin sufijo, como en el piloto de la Fase 4)."""
+    return f"{mode}_{schema}_{model.replace(':', '-')}_{split}" + ("" if nivel == "L0" else f"_{nivel}")
 
 
 def cargar_hechas(path: Path) -> dict:
@@ -212,12 +226,17 @@ def cargar_hechas(path: Path) -> dict:
 
 def run(a) -> None:
     from langchain_ollama import ChatOllama
+    a.db_dir = a.db_dir or ("db_2022-08" if a.nivel == "L0" else "db_2022-08_L1")
     db = db_path(a.schema, a.db_dir)
+    hints = None
+    if a.nivel == "L2":
+        from dblp_hints import Hints
+        hints = Hints(a.schema, DATA / a.db_dir)
     ro = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     resolver = SqliteResolver(ro, a.schema)
     sample = load_sample(a.n, a.seed, a.split)
     RESULTS.mkdir(exist_ok=True)
-    out_path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split)}.jsonl"
+    out_path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split, a.nivel)}.jsonl"
     done = cargar_hechas(out_path)
     variantes = a.variantes.split(",")
     llm = ChatOllama(base_url=OLLAMA_URL, model=a.model, temperature=0.0, num_predict=NUM_PREDICT)
@@ -233,8 +252,9 @@ def run(a) -> None:
                 continue
             texto = q["question"]["string"] if var == "orig" else q["paraphrased_question"]["string"]
             t0 = time.time()
+            pistas = hints.pistas(texto) if hints else None
             try:
-                out = (predict_solo(texto, ro, llm) if a.mode == "solo" else predict_agente(texto, db, tabla))
+                out = (predict_solo(texto, ro, llm, pistas) if a.mode == "solo" else predict_agente(texto, db, tabla, pistas))
             except Exception as e:  # noqa: BLE001 — p. ej. prompt > num_ctx: es un fallo, no detiene la corrida
                 out = {"pred": "SELECT", "error": f"{type(e).__name__}: {str(e)[:300]}", "llm_calls": None}
             gen_s = time.time() - t0
@@ -246,7 +266,7 @@ def run(a) -> None:
                    "filas_muestra": [list(map(str, f)) for f in filas[:5]], "ex": int(res.ex), "f1": round(res.f1, 4),
                    "detalle": res.detalle, "error": out.get("error") or err_exec, "llm_calls": out.get("llm_calls"),
                    "latency_s": round(time.time() - t0, 2), "gen_s": round(gen_s, 2),
-                   "mode": a.mode, "schema": a.schema, "model": a.model, "hoy": HOY}
+                   "mode": a.mode, "schema": a.schema, "model": a.model, "hoy": HOY, "nivel": a.nivel, "pistas": pistas or []}
             done[(q["id"], var)] = rec
             with out_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -322,14 +342,14 @@ def robustez(recs, titulo):
 
 
 def report(a) -> None:
-    path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split)}.jsonl"
+    path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split, a.nivel)}.jsonl"
     recs = list(cargar_hechas(path).values())
     if not recs:
         print("sin resultados en", path)
         return
     sin_neg = [r for r in recs if r["query_type"] != "NEGATION"]
     neg = [r for r in recs if r["query_type"] == "NEGATION"]
-    L = [f"# DBLP-QuAD — {a.mode} / esquema {a.schema} / {a.model} ({datetime.now():%Y-%m-%d %H:%M})", "",
+    L = [f"# DBLP-QuAD — {a.mode} / esquema {a.schema} / nivel {a.nivel} / {a.model} ({datetime.now():%Y-%m-%d %H:%M})", "",
          f"Entradas: {len(recs)} (original + paráfrasis) · fecha 'hoy' = {HOY} · errores: {sum(bool(r['error']) for r in recs)} · "
          f"tiempo total {sum(r['latency_s'] for r in recs) / 60:.0f} min", ""]
     L += tabla("Global", [("TODAS", recs), ("SIN NEGATION (promedio recomendado)", sin_neg), ("NEGATION (aparte, gold falso en 1000/1000)", neg)])
@@ -344,7 +364,7 @@ def report(a) -> None:
     L += tabla("Variante", [("original", [r for r in sin_neg if r["variante"] == "orig"]), ("parafraseada", [r for r in sin_neg if r["variante"] == "para"])])
     L += robustez(sin_neg, "sin NEGATION")
     text = "\n".join(L)
-    (RESULTS / f"reporte_{tag(a.mode, a.schema, a.model, a.split)}.md").write_text(text + "\n", encoding="utf-8")
+    (RESULTS / f"reporte_{tag(a.mode, a.schema, a.model, a.split, a.nivel)}.md").write_text(text + "\n", encoding="utf-8")
     print(text)
 
 
@@ -356,7 +376,9 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--split", default="test")
     p.add_argument("--variantes", default="orig,para")
-    p.add_argument("--db-dir", default="db_2022-08")
+    p.add_argument("--db-dir", default=None, help="por defecto db_2022-08 (L0) o db_2022-08_L1 (L1/L2)")
+    p.add_argument("--nivel", choices=("L0", "L1", "L2"), default="L0",
+                   help="L0 = BD original; L1 = + arreglos de datos (build_l1.py); L2 = L1 + pistas de autores (dblp_hints.py)")
     p.add_argument("--model", default=os.getenv("OLLAMA_MODEL", "glm4:9b"))
     p.add_argument("--report", action="store_true")
     a = p.parse_args()
