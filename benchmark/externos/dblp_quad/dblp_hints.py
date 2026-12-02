@@ -178,20 +178,38 @@ class Hints:
         elegidos.sort(key=lambda h: h["i"])
         return elegidos
 
-    def pistas(self, pregunta: str) -> list[str]:
-        """Líneas para SchemaContext.value_hints (y para el prompt de `solo`)."""
+    def pistas(self, pregunta: str, idioma: str = "es") -> list[str]:
+        """Líneas para SchemaContext.value_hints (agente, 'es') y para el prompt de `solo` ('en').
+        v2: el piloto con la redacción suave («posibles formas…») mostró que el modelo ignoraba la pista en el 80 % de los casos
+        (usaba LIKE sobre el nombre); ahora la pista dice explícitamente que se filtre por identificador y no se busque el nombre."""
         out = []
         for m in self.menciones(pregunta):
             nombres = ", ".join(f"'{n}'" for _, n, _ in m["cand"])
             ids = ", ".join(f"'{p}'" for p, _, _ in m["cand"])
-            extra = f" ({m['n']} candidatos en total; se muestran los 5 con más publicaciones)" if m["n"] > 8 else ""
-            if self.e == "B":
-                out.append(f"autor mencionado «{m['texto']}»: formas exactas posibles en la BD → Author.AuthorName IN ({nombres}) "
-                           f"(Author.AuthorID IN ({ids})){extra}")
+            col = "Author.AuthorID" if self.e == "B" else "authored_by.person"
+            if idioma == "en":
+                extra = f" ({m['n']} candidates in total; the 5 with most publications are listed, most likely first)" if m["n"] > 8 else ""
+                out.append(f"author mentioned: '{m['texto']}' is one of these authors in the database: {col} IN ({ids}) "
+                           f"[exact names: {nombres}]{extra}. Filter by that identifier; do not search the name with LIKE.")
             else:
-                out.append(f"autor mencionado «{m['texto']}»: posibles autores en la BD → person.pid IN ({ids}) "
-                           f"(nombres: {nombres}){extra}")
+                extra = f" ({m['n']} candidatos en total; se listan los 5 con más publicaciones, el más probable primero)" if m["n"] > 8 else ""
+                out.append(f"autor mencionado: «{m['texto']}» es uno de estos autores de la BD: {col} IN ({ids}) "
+                           f"[nombres exactos: {nombres}]{extra}. Filtra por ese identificador; NO busques el nombre con LIKE.")
         return out
+
+
+    def reescribir(self, pregunta: str) -> tuple[str, list[str]]:
+        """Nivel L2R: sustituye cada mención de autor por el nombre EXACTO del candidato con más publicaciones (con sufijo de
+        homónimo si lo tiene, que es el nombre único en la BD). Devuelve (pregunta nueva, cambios). Solo usa pregunta + BD."""
+        nueva, cambios = pregunta, []
+        for m in sorted(self.menciones(pregunta), key=lambda m: -m["largo"]):
+            pid, nombre, _ = m["cand"][0]
+            palabras = re.findall(r"[^\W\d_][\w'’\-\.]*|\d+", self._sin_titulos(pregunta))[m["i"]:m["j"]]
+            patron = r"(?<![\w])" + r",?\s+".join(re.escape(w) for w in palabras)
+            if re.search(patron, nueva):
+                nueva = re.sub(patron, lambda _: nombre, nueva, count=1)
+                cambios.append(f"{m['texto']} -> {nombre} ({pid})")
+        return nueva, cambios
 
 
 if __name__ == "__main__":

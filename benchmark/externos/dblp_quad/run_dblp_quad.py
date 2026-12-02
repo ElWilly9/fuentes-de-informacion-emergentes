@@ -229,7 +229,7 @@ def run(a) -> None:
     a.db_dir = a.db_dir or ("db_2022-08" if a.nivel == "L0" else "db_2022-08_L1")
     db = db_path(a.schema, a.db_dir)
     hints = None
-    if a.nivel == "L2":
+    if a.nivel in ("L2", "L2R"):
         from dblp_hints import Hints
         hints = Hints(a.schema, DATA / a.db_dir)
     ro = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -252,9 +252,13 @@ def run(a) -> None:
                 continue
             texto = q["question"]["string"] if var == "orig" else q["paraphrased_question"]["string"]
             t0 = time.time()
-            pistas = hints.pistas(texto) if hints else None
+            reescrita = None
+            pistas = hints.pistas(texto, "en" if a.mode == "solo" else "es") if hints and a.nivel == "L2" else None
+            texto_modelo = texto
+            if a.nivel == "L2R":   # L2R = L1 + la mención del autor se sustituye por su nombre exacto en la BD (sin pistas aparte)
+                texto_modelo, reescrita = hints.reescribir(texto)
             try:
-                out = (predict_solo(texto, ro, llm, pistas) if a.mode == "solo" else predict_agente(texto, db, tabla, pistas))
+                out = (predict_solo(texto_modelo, ro, llm, pistas) if a.mode == "solo" else predict_agente(texto_modelo, db, tabla, pistas))
             except Exception as e:  # noqa: BLE001 — p. ej. prompt > num_ctx: es un fallo, no detiene la corrida
                 out = {"pred": "SELECT", "error": f"{type(e).__name__}: {str(e)[:300]}", "llm_calls": None}
             gen_s = time.time() - t0
@@ -266,7 +270,7 @@ def run(a) -> None:
                    "filas_muestra": [list(map(str, f)) for f in filas[:5]], "ex": int(res.ex), "f1": round(res.f1, 4),
                    "detalle": res.detalle, "error": out.get("error") or err_exec, "llm_calls": out.get("llm_calls"),
                    "latency_s": round(time.time() - t0, 2), "gen_s": round(gen_s, 2),
-                   "mode": a.mode, "schema": a.schema, "model": a.model, "hoy": HOY, "nivel": a.nivel, "pistas": pistas or []}
+                   "mode": a.mode, "schema": a.schema, "model": a.model, "hoy": HOY, "nivel": a.nivel, "pistas": pistas or [], "reescrita": reescrita or []}
             done[(q["id"], var)] = rec
             with out_path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -377,7 +381,7 @@ if __name__ == "__main__":
     p.add_argument("--split", default="test")
     p.add_argument("--variantes", default="orig,para")
     p.add_argument("--db-dir", default=None, help="por defecto db_2022-08 (L0) o db_2022-08_L1 (L1/L2)")
-    p.add_argument("--nivel", choices=("L0", "L1", "L2"), default="L0",
+    p.add_argument("--nivel", choices=("L0", "L1", "L2", "L2R"), default="L0",
                    help="L0 = BD original; L1 = + arreglos de datos (build_l1.py); L2 = L1 + pistas de autores (dblp_hints.py)")
     p.add_argument("--model", default=os.getenv("OLLAMA_MODEL", "glm4:9b"))
     p.add_argument("--report", action="store_true")
