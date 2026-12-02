@@ -11,13 +11,13 @@ Modos (como en Spider/BIRD):
   - `agente2`: el flujo SQL del agente de src/layer2_agent (generate → execute → refine → synthesize → reflect) con el
                esquema completo en el SchemaContext (sin Capa 1). Las reglas de dominio bibliométricas solo se añaden
                si hay tabla `article` (esquema B).
-La fecha de "hoy" se fija en 2022-08-01 (la del dump del que sale el gold) y se inyecta en la pregunta.
+La fecha de "hoy" se fija en 2022-08-01 (la del dump del que sale el gold) y se inyecta en la pregunta SOLO si su texto es temporal.
 Cada pregunta del muestreo se corre como DOS entradas: original y parafraseada.
 
     python benchmark/externos/dblp_quad/run_dblp_quad.py --mode solo --n 10          # 10 por tipo (×10 tipos ×2 variantes)
     python benchmark/externos/dblp_quad/run_dblp_quad.py --mode agente2 --schema A --n 10
     python benchmark/externos/dblp_quad/run_dblp_quad.py --report --mode solo --schema B --n 10
-Reanudable: cada entrada se guarda con append+flush+fsync en results/<modo>_<esquema>_<modelo>.jsonl (la clave es
+Reanudable: cada entrada se guarda con append+flush+fsync en results/<modo>_<esquema>_<modelo>_<partición>.jsonl (la clave es
 id de pregunta + variante); al reiniciar se saltan las ya hechas. Una excepción cuenta como fallo y no detiene la corrida.
 Las preguntas NEGATION (gold falso en 1000/1000) se reportan aparte y se excluyen del promedio global (se publican ambos).
 """
@@ -59,8 +59,13 @@ if os.getenv("NO_THINK") == "1":   # modelos que razonan (qwen3) sin razonamient
 
 SOLO_SYSTEM = ("You are an expert in SQLite. Write a single SQLite query that answers the question. "
                "Reply with the SQL only, without explanation or markdown.")
-SOLO_USER = "{schema}\n\n-- Today's date is {hoy}. For 'last N years' use year > {anio} - N.\n-- Question: {question}\n-- SQL:"
+SOLO_USER = "{schema}\n\n{fecha}-- Question: {question}\n-- SQL:"
+FECHA_SOLO = "-- Today's date is {hoy}. For 'last N years' use year > {anio} - N.\n"
 FECHA_AGENTE = "\n(Fecha de hoy: {hoy}. Para 'últimos N años' usa year > {anio} - N.)"
+# La fecha solo se inyecta si el TEXTO de la pregunta es temporal ("in the last 5 years"...). La regex separa exactamente las
+# preguntas con NOW() (43/43 en valid, 96/96 en test, 0 falsos positivos) y no usa el gold. Inyectarla siempre hacía que el
+# modelo añadiera filtros de año a preguntas que no los pedían (piloto v1, results/v1_fecha_siempre).
+TEMPORAL = re.compile(r"\b(last|past|recent|recently|latest|previous)\b[^?.]*\b(year|years|decade|months?)\b|\b(in|within) the (last|past)\b", re.I)
 
 FKS = {
     "B": ["ArticleAuthor.SR -> Article.SR", "ArticleAuthor.AuthorID -> Author.AuthorID",
@@ -157,9 +162,10 @@ def parchear_agente(db: str):
 def predict_solo(question: str, conn, llm) -> dict:
     from src.layer2_agent.sql_generator import extract_sql_from_response
     anio = HOY[:4]
+    fecha = FECHA_SOLO.format(hoy=HOY, anio=anio) if TEMPORAL.search(question) else ""
     response = llm.invoke([
         {"role": "system", "content": SOLO_SYSTEM},
-        {"role": "user", "content": SOLO_USER.format(schema=create_statements(conn), question=question, hoy=HOY, anio=anio)},
+        {"role": "user", "content": SOLO_USER.format(schema=create_statements(conn), question=question, fecha=fecha)},
     ]).content
     return {"pred": one_line(extract_sql_from_response(response)), "llm_calls": 1}
 
@@ -168,7 +174,7 @@ def predict_agente(question: str, db: str, tabla: dict) -> dict:
     sys.path.insert(0, str(HERE.parent / "spider"))
     import run_spider
     run_spider.db_path = lambda _id: db      # los tipos de columna se leen de esta BD
-    return run_spider.predict_agente({"question": question + FECHA_AGENTE.format(hoy=HOY, anio=HOY[:4]), "db_id": "dblp"}, tabla)
+    return run_spider.predict_agente({"question": question + (FECHA_AGENTE.format(hoy=HOY, anio=HOY[:4]) if TEMPORAL.search(question) else ""), "db_id": "dblp"}, tabla)
 
 
 # ── literal cambiado entre original y paráfrasis ─────────────────────────────
@@ -188,8 +194,8 @@ def literal_cambiado(q: dict, resolver) -> bool:
 
 # ── corrida ──────────────────────────────────────────────────────────────────
 
-def tag(mode, schema, model):
-    return f"{mode}_{schema}_{model.replace(':', '-')}"
+def tag(mode, schema, model, split="test"):
+    return f"{mode}_{schema}_{model.replace(':', '-')}_{split}"
 
 
 def cargar_hechas(path: Path) -> dict:
@@ -211,7 +217,7 @@ def run(a) -> None:
     resolver = SqliteResolver(ro, a.schema)
     sample = load_sample(a.n, a.seed, a.split)
     RESULTS.mkdir(exist_ok=True)
-    out_path = RESULTS / f"{tag(a.mode, a.schema, a.model)}.jsonl"
+    out_path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split)}.jsonl"
     done = cargar_hechas(out_path)
     variantes = a.variantes.split(",")
     llm = ChatOllama(base_url=OLLAMA_URL, model=a.model, temperature=0.0, num_predict=NUM_PREDICT)
@@ -316,7 +322,7 @@ def robustez(recs, titulo):
 
 
 def report(a) -> None:
-    path = RESULTS / f"{tag(a.mode, a.schema, a.model)}.jsonl"
+    path = RESULTS / f"{tag(a.mode, a.schema, a.model, a.split)}.jsonl"
     recs = list(cargar_hechas(path).values())
     if not recs:
         print("sin resultados en", path)
@@ -338,7 +344,7 @@ def report(a) -> None:
     L += tabla("Variante", [("original", [r for r in sin_neg if r["variante"] == "orig"]), ("parafraseada", [r for r in sin_neg if r["variante"] == "para"])])
     L += robustez(sin_neg, "sin NEGATION")
     text = "\n".join(L)
-    (RESULTS / f"reporte_{tag(a.mode, a.schema, a.model)}.md").write_text(text + "\n", encoding="utf-8")
+    (RESULTS / f"reporte_{tag(a.mode, a.schema, a.model, a.split)}.md").write_text(text + "\n", encoding="utf-8")
     print(text)
 
 
