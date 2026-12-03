@@ -1,0 +1,49 @@
+# DBLP-QuAD test — glm4:9b vs qwen2.5-coder:7b (2026-12-03 16:37)
+
+Misma configuración congelada (L2, n = 20/tipo, semilla 42, mismos prompts y datos); solo cambia el modelo. Principal: sin NEGATION ni TP32, sobre las entradas que tienen ambos modelos.
+
+| configuración | n | EX glm4:9b | EX qwen2.5-coder:7b | F1 glm4:9b | F1 qwen2.5-coder:7b | solo acierta glm4:9b | solo acierta qwen2.5-coder:7b | McNemar p |
+|---|---|---|---|---|---|---|---|---|
+| solo/A | 354 | 0.263 [0.220–0.311] | 0.359 [0.311–0.410] | 0.292 | 0.426 | 14 | 48 | 0.0000 |
+| solo/B | 0 | - | - | - | - | - | - | - |
+| agente2/A | 0 | - | - | - | - | - | - | - |
+| agente2/B | 0 | - | - | - | - | - | - | - |
+
+## EX por tipo (NEGATION aparte)
+
+| tipo | solo/A glm4 | solo/A qwen | solo/B glm4 | solo/B qwen | agente2/A glm4 | agente2/A qwen | agente2/B glm4 | agente2/B qwen |
+|---|---|---|---|---|---|---|---|---|
+| BOOLEAN | 0.500 | 0.647 | - | - | - | - | - | - |
+| COUNT | 0.400 | 0.500 | - | - | - | - | - | - |
+| DISAMBIGUATION | 0.025 | 0.025 | - | - | - | - | - | - |
+| DOUBLE_INTENT | 0.100 | 0.125 | - | - | - | - | - | - |
+| DOUBLE_NEGATION | 0.300 | 0.550 | - | - | - | - | - | - |
+| MULTI_FACT | 0.225 | 0.250 | - | - | - | - | - | - |
+| NEGATION (aparte) | 0.725 | 0.525 | - | - | - | - | - | - |
+| SINGLE_FACT | 0.450 | 0.675 | - | - | - | - | - | - |
+| SUPERLATIVE+COMPARATIVE | 0.250 | 0.250 | - | - | - | - | - | - |
+| UNION | 0.150 | 0.250 | - | - | - | - | - | - |
+
+## Tiempos y errores (todas las entradas hechas)
+
+| configuración | modelo | entradas | media (s) | mediana (s) | total (h) | SQL con error | cortadas a 60 s | sin respuesta del LLM |
+|---|---|---|---|---|---|---|---|---|
+| solo/A | glm4:9b | 400 | 10.0 | 2.4 | 1.1 | 82 | 38 | 0 |
+| solo/A | qwen2.5-coder:7b | 400 | 2.5 | 2.0 | 0.3 | 17 | 1 | 0 |
+| solo/B | glm4:9b | 400 | 6.7 | 2.8 | 0.7 | 122 | 22 | 0 |
+| solo/B | qwen2.5-coder:7b | 1 | 1.5 | 1.5 | 0.0 | 0 | 0 | 0 |
+| agente2/A | glm4:9b | 400 | 13.4 | 6.2 | 1.5 | 37 | 6 | 0 |
+| agente2/B | glm4:9b | 400 | 32.4 | 8.3 | 3.6 | 43 | 26 | 0 |
+
+## Fallos por categoría (principal, entradas comunes)
+
+| categoría | solo/A glm4 | solo/A qwen | solo/B glm4 | solo/B qwen | agente2/A glm4 | agente2/A qwen | agente2/B glm4 | agente2/B qwen |
+|---|---|---|---|---|---|---|---|---|
+| formato de valor/literal (0 filas) | 68 | 79 | 0 | 0 | 0 | 0 | 0 | 0 |
+| JOIN o tabla equivocada / respuesta distinta | 50 | 58 | 0 | 0 | 0 | 0 | 0 | 0 |
+| temporal/fecha | 55 | 52 | 0 | 0 | 0 | 0 | 0 | 0 |
+| agregación | 23 | 18 | 0 | 0 | 0 | 0 | 0 | 0 |
+| bucle/contexto/timeout | 38 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
+| columna o tabla inventada | 25 | 13 | 0 | 0 | 0 | 0 | 0 | 0 |
+| posible comparador estricto | 1 | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
+| SQL inválido (sintaxis/ambigüedad) | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
