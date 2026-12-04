@@ -1,6 +1,23 @@
-# DBLP-QuAD test — glm4:9b vs qwen2.5-coder:7b (2026-12-03 21:07)
+# DBLP-QuAD test — glm4:9b vs qwen2.5-coder:7b (2026-12-03 21:08)
 
 Misma configuración congelada (L2, n = 20/tipo, semilla 42, mismos prompts y datos); solo cambia el modelo. Principal: sin NEGATION ni TP32, sobre las entradas que tienen ambos modelos.
+
+## Qué evalúa cada tipo de pregunta
+
+| tipo | qué evalúa | ejemplo |
+|---|---|---|
+| SINGLE_FACT | Recuperar un solo dato con una relación directa | «Who wrote the paper 'Constraint-based document layout for the Web'?» |
+| MULTI_FACT | Combinar varias condiciones o relaciones (autor + venue, coautores…) | «In AGIT Journal, which papers did the author Ralf Bill publish?» |
+| DOUBLE_INTENT | Pedir dos cosas en la misma pregunta (dos columnas) | «In which venue was the paper 'Cooperative Control of Multiple Nonlinear Benchmark Systems…' published and when?» |
+| BOOLEAN | Responder sí o no verificando un hecho | «Does C. M. H. de Figueiredo have an ORCID?» |
+| NEGATION | Preguntas negadas (aparte: su gold es siempre falso, defecto del dataset) | «Did Volker Graefe not publish in Mach. Vis. Appl.?» |
+| DOUBLE_NEGATION | Entender que dos negaciones afirman | «Did the author Satoru Hanzawa not not publish in 2005?» |
+| UNION | Unir los resultados de dos conjuntos | «List all the papers that Brianna A. Alanis and Allen, Andrew E. published.» |
+| COUNT | Contar o promediar | «How many papers has Hashimoto, Hiroshi published?» |
+| SUPERLATIVE+COMPARATIVE | El máximo, el mínimo o comparar (el año con más artículos, cuál fue primero) | «In which year did Masafumi Inaba publish the most papers?» |
+| DISAMBIGUATION | Identificar la entidad correcta a partir de pistas parciales (apellido y tema del artículo) | «Which author published the paper on Transportation performance and has the name Apichit?» |
+
+## Puntaje
 
 | configuración | n | EX glm4:9b | EX qwen2.5-coder:7b | F1 glm4:9b | F1 qwen2.5-coder:7b | solo acierta glm4:9b | solo acierta qwen2.5-coder:7b | McNemar p |
 |---|---|---|---|---|---|---|---|---|

@@ -16,6 +16,20 @@ BASE, NUEVO = "glm4:9b", "qwen2.5-coder:7b"
 CONF = [("solo", "A"), ("solo", "B"), ("agente2", "A"), ("agente2", "B")]
 
 
+TIPOS = [   # qué evalúa cada tipo de consulta de DBLP-QuAD, con un ejemplo real del dataset
+    ("SINGLE_FACT", "Recuperar un solo dato con una relación directa", "Who wrote the paper 'Constraint-based document layout for the Web'?"),
+    ("MULTI_FACT", "Combinar varias condiciones o relaciones (autor + venue, coautores…)", "In AGIT Journal, which papers did the author Ralf Bill publish?"),
+    ("DOUBLE_INTENT", "Pedir dos cosas en la misma pregunta (dos columnas)", "In which venue was the paper 'Cooperative Control of Multiple Nonlinear Benchmark Systems…' published and when?"),
+    ("BOOLEAN", "Responder sí o no verificando un hecho", "Does C. M. H. de Figueiredo have an ORCID?"),
+    ("NEGATION", "Preguntas negadas (aparte: su gold es siempre falso, defecto del dataset)", "Did Volker Graefe not publish in Mach. Vis. Appl.?"),
+    ("DOUBLE_NEGATION", "Entender que dos negaciones afirman", "Did the author Satoru Hanzawa not not publish in 2005?"),
+    ("UNION", "Unir los resultados de dos conjuntos", "List all the papers that Brianna A. Alanis and Allen, Andrew E. published."),
+    ("COUNT", "Contar o promediar", "How many papers has Hashimoto, Hiroshi published?"),
+    ("SUPERLATIVE+COMPARATIVE", "El máximo, el mínimo o comparar (el año con más artículos, cuál fue primero)", "In which year did Masafumi Inaba publish the most papers?"),
+    ("DISAMBIGUATION", "Identificar la entidad correcta a partir de pistas parciales (apellido y tema del artículo)", "Which author published the paper on Transportation performance and has the name Apichit?"),
+]
+
+
 def carga(c, modelo):
     f = RESULTS / f"{tag(c[0], c[1], modelo, 'test', 'L2')}.jsonl"
     return cargar_hechas(f) if f.exists() else {}
@@ -38,6 +52,9 @@ def main():
     L = [f"# DBLP-QuAD test — {BASE} vs {NUEVO} ({datetime.now():%Y-%m-%d %H:%M})", "",
          "Misma configuración congelada (L2, n = 20/tipo, semilla 42, mismos prompts y datos); solo cambia el modelo. "
          "Principal: sin NEGATION ni TP32, sobre las entradas que tienen ambos modelos.", "",
+         "## Qué evalúa cada tipo de pregunta", "", "| tipo | qué evalúa | ejemplo |", "|---|---|---|",
+         *[f"| {t} | {q} | «{e}» |" for t, q, e in TIPOS], "",
+         "## Puntaje", "",
          f"| configuración | n | EX {BASE} | EX {NUEVO} | F1 {BASE} | F1 {NUEVO} | solo acierta {BASE} | solo acierta {NUEVO} | McNemar p |",
          "|---|---|---|---|---|---|---|---|---|"]
     pares = {}
